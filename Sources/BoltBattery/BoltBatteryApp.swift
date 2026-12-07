@@ -176,7 +176,7 @@ enum MenuBarIcon {
 struct PopoverView: View {
     @ObservedObject var model: BatteryModel
     let openSettings: () -> Void
-    @State private var range: HistoryRange = .hourly
+    @State private var range: HistoryRange = .daily
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
