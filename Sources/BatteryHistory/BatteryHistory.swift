@@ -48,11 +48,18 @@ public enum HistoryRange: CaseIterable, Sendable, Identifiable {
         return first...current.end
     }
 
-    /// 막대 차트의 x축 눈금. 자동 눈금은 30일 범위에 주 단위 눈금 5개를 골라 라벨이 겹치므로,
-    /// 진행 중인 구간부터 10구간 간격으로 3개를 거슬러 올라가 오늘·이번 주를 항상 표시한다. 시간별은 nil이며 자동 눈금을 쓴다.
+    /// 각 3등분의 중앙에 가까운 달력 눈금을 골라 좁은 차트에서도 라벨이 양쪽 끝에 붙지 않게 한다.
     public func axisTicks(now: Date, calendar: Calendar = .current) -> [Date]? {
-        guard let unit = bucket, let current = calendar.dateInterval(of: unit, for: now)?.start else { return nil }
-        return [-20, -10, 0].compactMap { calendar.date(byAdding: unit, value: $0, to: current) }
+        guard let unit = bucket else { return nil }
+        let bounds = domain(now: now, calendar: calendar)
+        let interval = calendar.dateComponents([unit], from: bounds.lowerBound, to: bounds.upperBound)
+        guard let count = interval.value(for: unit), count > 0 else { return nil }
+
+        let positions = [1.0 / 6, 0.5, 5.0 / 6]
+        return positions.compactMap { position in
+            let offset = Int((Double(count) * position).rounded())
+            return calendar.date(byAdding: unit, value: offset, to: bounds.lowerBound)
+        }
     }
 }
 

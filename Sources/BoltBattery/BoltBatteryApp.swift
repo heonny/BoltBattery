@@ -20,9 +20,6 @@ enum BoltBatteryApp {
     }
 }
 
-/// 상태 항목 + 시스템 NSMenu. 메뉴 항목 하나에 SwiftUI 뷰를 통째로 넣는다.
-/// macOS 26부터 시스템 메뉴가 Liquid Glass로 그려지고 그림자·모서리·바깥 클릭 닫힘을 OS가 맡는다.
-/// (MenuBarExtra .window와 NSPopover는 불투명 재질을 깔고, 직접 만든 투명 패널은 창 그림자가 네모로 비쳤다.)
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     private let settings = AppSettings()
@@ -32,8 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private lazy var lowBatteryNotifier = LowBatteryNotifier(settings: settings)
     private var configuringNotifications = false
     private var statusItem: NSStatusItem?
-    private var mainMenu: NSMenu?
-    private var hosting: NSHostingView<PopoverView>?
+    private lazy var historyPanel = HistoryPanel(content: HistoryPanelView(model: model, openSettings: { [weak self] in
+        self?.showSettings()
+    }))
     private var subscription: AnyCancellable?
     private var settingsSubscriptions: Set<AnyCancellable> = []
 
@@ -44,22 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         DiagnosticFile.shared.setEnabled(settings.fileLogging)
         DiagnosticLogger(category: "app").info("Application started")
         MouseIcon.dumpPreviewIfRequested()
-        let hosting = NSHostingView(rootView: PopoverView(model: model, openSettings: { [weak self] in
-            self?.showSettings()
-        }))
-        hosting.frame.size = hosting.fittingSize
-        self.hosting = hosting
-
-        let item = NSMenuItem()
-        item.view = hosting
-        let menu = NSMenu()
-        menu.addItem(item)
-        menu.delegate = self
-        mainMenu = menu
-
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.imagePosition = .imageLeading
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(toggleHistoryPanel(_:))
         self.statusItem = statusItem
 
         // objectWillChange는 값이 바뀌기 직전에 오므로 다음 런루프 턴에 읽는다.
@@ -75,26 +61,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }.store(in: &settingsSubscriptions)
         settings.$theme.sink { [weak self] theme in
             NSApp.appearance = theme.appearance
-            self?.hosting?.appearance = theme.appearance
-            self?.mainMenu?.appearance = theme.appearance
+            self?.historyPanel.appearance = theme.appearance
         }.store(in: &settingsSubscriptions)
         model.$devices.sink { [weak self] devices in
             Task { await self?.lowBatteryNotifier.process(devices) }
         }.store(in: &settingsSubscriptions)
         updateButton()
 
-        // 스크린샷 확인용: `BoltBattery --debug-panel`로 띄우면 메뉴를 바로 연다.
+        // 메뉴바 버튼이 여는 화면을 같은 경로로 캡처할 수 있게 한다.
         if CommandLine.arguments.contains("--debug-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { statusItem.button?.performClick(nil) }
         }
     }
 
-    /// 메뉴가 열릴 때 내용 크기를 다시 잰다. 열린 동안엔 메뉴가 크기를 바꾸지 않으므로 늘어난 문구는 다음에 열 때 반영된다.
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu === mainMenu else { return }
+    @objc private func toggleHistoryPanel(_ button: NSStatusBarButton) {
+        if historyPanel.isVisible {
+            historyPanel.orderOut(nil)
+            return
+        }
         model.refreshNow()
-        guard let hosting else { return }
-        hosting.frame.size = hosting.fittingSize
+        historyPanel.show(below: button)
     }
 
     private func updateButton() {
@@ -106,8 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     private func showSettings() {
-        // End the current menu before asking the status item to open its settings menu.
-        statusItem?.menu?.cancelTracking()
+        historyPanel.orderOut(nil)
         DispatchQueue.main.async { [weak self] in
             guard let self, let statusItem = self.statusItem, let button = statusItem.button else { return }
             let menu = self.settingsMenu.makeMenu(
@@ -127,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     func menuDidClose(_ menu: NSMenu) {
-        if menu !== mainMenu { statusItem?.menu = mainMenu }
+        statusItem?.menu = nil
     }
 
     private func configureNotifications(_ threshold: Int) {
@@ -173,7 +158,7 @@ enum MenuBarIcon {
     }
 }
 
-struct PopoverView: View {
+struct HistoryPanelView: View {
     @ObservedObject var model: BatteryModel
     let openSettings: () -> Void
     @State private var range: HistoryRange = .daily
@@ -192,22 +177,47 @@ struct PopoverView: View {
                 .accessibilityLabel("설정")
             }
             Divider()
-            Picker("범위", selection: $range) {
-                ForEach(HistoryRange.allCases) { Text(Self.title(for: $0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            // 차트는 유리 위에서 격자와 뒤 배경이 겹쳐 읽기 어려워 불투명 카드에 올린다.
-            HistoryChart(points: model.chartPoints(range), range: range)
-                .frame(height: 150)
-                .padding(10)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            rangeSelector
+            chartPanel
             if let error = model.launchAtLoginError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(16)
         .frame(width: 330)
+    }
+
+    @ViewBuilder
+    private var rangeSelector: some View {
+        let picker = Picker("범위", selection: $range) {
+            ForEach(HistoryRange.allCases) { Text(Self.title(for: $0)).tag($0) }
+        }
+        .labelsHidden()
+
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            picker.pickerStyle(.tabs)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+        #else
+        picker.pickerStyle(.segmented)
+        #endif
+    }
+
+    private var chartPanel: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return HistoryChart(points: model.chartPoints(range), range: range)
+            .frame(height: 150)
+            .padding(10)
+            .background {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                    .overlay { shape.fill(.primary.opacity(0.035)) }
+            }
+            .overlay {
+                shape.strokeBorder(Color(nsColor: .separatorColor).opacity(0.45))
+                    .allowsHitTesting(false)
+            }
     }
 
     static func title(for range: HistoryRange) -> String {

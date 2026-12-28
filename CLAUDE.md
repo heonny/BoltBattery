@@ -20,14 +20,14 @@ Bolt 리시버 연결 Logitech 마우스의 배터리를 표시하는 개인용 
 | `Sources/HIDPPKit` | IOKit 리시버 접근, HID++ 요청·응답·이벤트, 장치 상태 추적 |
 | `Sources/BatteryHistory` | 로컬 CSV 기록, 보존 기간 관리, 차트 집계 |
 | `Sources/Diagnostics` | 통합 로그와 용량 제한 파일 로그. UI·HID 계층에 의존하지 않는다. |
-| `Sources/BoltBattery` | 배터리 모델, 메뉴바 아이콘, 시스템 메뉴와 SwiftUI 내용 |
+| `Sources/BoltBattery` | 배터리 모델, 메뉴바 아이콘, AppKit 패널과 설정 메뉴, SwiftUI 차트 |
 | `Sources/batteryctl` | 조회·추적·알림 확인용 CLI |
 | `Tests` | 통신과 기록 로직의 단위 테스트 |
 | `Packaging`, `scripts` | 앱 번들, 서명, DMG 조립 |
 
-SwiftPM 프로젝트이며 `Package.swift`를 기준으로 빌드한다. UI는 `NSStatusItem` + `NSMenu` 안의 `NSHostingView`로 구성한다. 시스템 메뉴의 재질과 그림자를 유지하려면 임의의 패널이나 팝오버로 교체하지 않는다.
+SwiftPM 프로젝트이며 `Package.swift`를 기준으로 빌드한다. `NSStatusItem`이 메뉴바 아이콘을 제공하고, `HistoryPanel`이 `NSHostingController`로 SwiftUI 차트를 표시한다. 패널은 상태 항목 버튼 바로 아래에 열리고 시스템 창의 모서리와 그림자를 사용한다. 설정은 별도의 `NSMenu`에서 제공한다.
 
-앱 생명주기는 AppKit의 `NSApplication`이 관리하고 SwiftUI는 메뉴 내용에만 사용한다. 빈 `Settings` scene도 실제 설정 창을 만들므로 메뉴바 전용 앱의 진입점을 대체하는 용도로 넣지 않는다.
+앱 생명주기는 AppKit의 `NSApplication`이 관리하고 SwiftUI는 패널 안에서 사용한다. macOS 27 SDK로 빌드한 앱은 macOS 27 이상에서 `.tabs`를 쓰며, 그 밖의 환경에서는 `.segmented`를 쓴다.
 
 ## 반드시 지킬 제약
 
@@ -53,6 +53,6 @@ SwiftPM 프로젝트이며 `Package.swift`를 기준으로 빌드한다. UI는 `
 
 시각 변경은 철학 문서에 따라 새 빌드를 만들고 기존 앱 종료 → 재실행 → 실제 메뉴바 캡처를 수행한다. 이전 프로세스나 확대 미리보기만 보고 확인했다고 하지 않는다.
 
-`NSMenu`의 custom view 안에 다른 메뉴의 tracking을 중첩하지 않는다. 기존 tracking을 닫은 뒤 NSStatusItem의 메뉴를 설정 목록으로 교체하고 status button의 performClick으로 메뉴바 아이콘 아래에 연다. 목록이 닫히면 차트 메뉴를 복원한다. 화면 좌표나 마우스 위치를 계산하지 않는다. 메뉴 변경은 실제 클릭·선택까지 확인하며, 빌드와 단위 테스트만으로 동작 검증을 대신하지 않는다. 기록 초기화는 시스템 확인 창의 승인 뒤에만 실행한다.
+패널을 열 때 앱을 활성화해 키보드 입력을 받게 한다. 패널은 포커스를 잃거나 바깥을 클릭하면 닫힌다. AppKit의 로컬·전역 클릭 감시는 패널이 열린 동안만 사용한다. 설정 버튼을 누르면 패널을 닫고 `NSStatusItem`에 설정 메뉴를 붙여 상태 아이콘 아래에 연다. 메뉴가 닫히면 상태 버튼이 다시 패널을 열도록 복원한다. 메뉴 변경을 검증할 때는 패널을 열자마자 다른 창을 누르는 경우, 패널 안의 탭 선택, 설정 메뉴를 닫은 뒤 다시 여는 경우를 확인한다. 기록 초기화는 시스템 확인 창의 승인 뒤에 실행한다.
 
-기본 배포는 `scripts/release.sh`를 통한 로컬 ad-hoc 서명이다. 사용자 요청 없이 공증·외부 배포 절차를 추가하거나 실행하지 않는다. 실행과 설치 명령은 README를 따른다.
+기본 배포는 `scripts/release.sh`로 생성한 로컬 ad-hoc 서명 DMG를 사용한다. 공개 릴리즈 태그는 `Packaging/Info.plist`의 버전과 맞춘다. GitHub에 DMG와 `SHA256SUMS.txt`를 함께 게시하고, 설치 확인에는 DMG 안의 앱을 사용한다. 실행과 설치 안내는 [설치 가이드](docs/INSTALLATION.md)를 따른다.

@@ -127,16 +127,12 @@ private var seoul: Calendar {
     }
 }
 
-@Test func barAxisTicksAreSparseAndEndAtCurrentBucket() {
+@Test func barAxisTicksAreEvenlySpacedInsideTheDomain() {
     #expect(HistoryRange.hourly.axisTicks(now: t0, calendar: seoul) == nil)
-    for range in [HistoryRange.daily, .weekly] {
+    for (range, offsets) in [(HistoryRange.daily, [5, 15, 25]), (.weekly, [4, 13, 22])] {
         let domain = range.domain(now: t0, calendar: seoul)
-        let ticks = range.axisTicks(now: t0, calendar: seoul) ?? []
-        #expect(ticks.count == 3)
-        #expect(ticks.allSatisfy(domain.contains))
-        #expect(ticks.last == seoul.dateInterval(of: range.bucket!, for: t0)?.start)
-        let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
-        #expect(zip(ticks, ticks.dropFirst()).allSatisfy { $1.timeIntervalSince($0) >= span / 4 })
+        let expected = offsets.map { seoul.date(byAdding: range.bucket!, value: $0, to: domain.lowerBound)! }
+        #expect(range.axisTicks(now: t0, calendar: seoul) == expected)
     }
 }
 
